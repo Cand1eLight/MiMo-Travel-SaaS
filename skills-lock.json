@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "skills": {
+    "academic-paper": {
+      "source": "imbad0202/academic-research-skills",
+      "sourceType": "github",
+      "skillPath": "academic-paper/SKILL.md",
+      "computedHash": "9ccd5cf5be0d5b5e9df55ba76e88bd6717d1cfb17c9993fb2a6bc1b1de7313e5"
+    },
+    "find-skills": {
+      "source": "vercel-labs/skills",
+      "sourceType": "github",
+      "skillPath": "skills/find-skills/SKILL.md",
+      "computedHash": "781bd6d3f9b19f8c9af6b53d8d0e4876d0183841b565db34ca7092ffa412d111"
+    },
+    "read-arxiv-paper": {
+      "source": "karpathy/nanochat",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/read-arxiv-paper/SKILL.md",
+      "computedHash": "a8092590c630fa132b612c5718a9b58c60529083fc28a2e1f3d5e192ad5822e3"
+    }
+  }
+}

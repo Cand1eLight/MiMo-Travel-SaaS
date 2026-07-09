@@ -1,0 +1,1 @@
+﻿const fs = require('fs'); const path = require('path'); const dotenvPath = path.join(__dirname, '.env'); console.log('dotenvPath', dotenvPath); console.log('exists', fs.existsSync(dotenvPath)); if (fs.existsSync(dotenvPath)) { const buf = fs.readFileSync(dotenvPath); console.log('hex', buf.toString('hex')); console.log('utf8', buf.toString('utf8')); }

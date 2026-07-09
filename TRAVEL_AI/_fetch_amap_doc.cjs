@@ -1,0 +1,1 @@
+﻿const https = require('https'); https.get('https://lbs.amap.com/api/webservice/guide/api/georegeo', res => { let d = ''; res.on('data', c => { d += c; }); res.on('end', () => { const m = d.match(new RegExp('<title>([\\s\\S]*?)<\\/title>', 'i')); console.log(m ? m[1].trim() : d.slice(0, 200)); }); }).on('error', e => { console.error('ERR', e.message); process.exit(1); });
