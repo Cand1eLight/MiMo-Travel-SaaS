@@ -1,4 +1,4 @@
-"""main.py - Travel AI FastAPI ASGI entry (SSE).
+﻿"""main.py - Travel AI FastAPI ASGI entry (SSE).
 
 ReAct 动态工具链架构：LLM 为中央大脑，算法为随身工具。
 支持字符级流式打字机效果。
@@ -109,7 +109,9 @@ async def _sse_generator(chat_messages: List[Dict[str, str]]) -> AsyncGenerator[
                 yield _sse_status(content)
             
             elif event_type == "map_data":
-                 yield _sse_map_data(event.get("legs", []))
+                 legs = event.get("legs", [])
+                 print(f"\033[92m[SSE]\033[0m Forwarding map_data: {len(legs)} legs")
+                 yield _sse_map_data(legs)
 
             elif event_type == "chunk":
                 # 逐字符伪流式打字机效果

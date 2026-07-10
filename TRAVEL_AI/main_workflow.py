@@ -1,4 +1,4 @@
-"""main_workflow.py — ReAct 动态工具链架构
+﻿"""main_workflow.py — ReAct 动态工具链架构
 
 彻底推翻死板 DAG 瀑布流，建立以 LLM 为中央大脑、算法为随身工具的 Tool-Calling 智能体。
 
@@ -73,15 +73,19 @@ def _parse_amap_polyline(polyline_str: str) -> List[List[float]]:
     return points
 
 
-async def _fetch_dense_route(from_lnglat: List[float], to_lnglat: List[float], mode: str) -> List[List[float]]:
-    """调用高德 REST API（Web服务类型 Key）获取沿真实公路/步道网络的高密度坐标点集。
+async def _fetch_dense_route(from_lnglat: List[float], to_lnglat: List[float], mode: str) -> Dict[str, Any]:
+    """调用高德 REST API（Web服务类型 Key）获取沿真实公路/步道网络的高密度坐标点集及真实距离/耗时。
 
+    返回: {"dense_path": [[lng,lat],...], "distance_m": float, "duration_s": float}
     容错保护：任何网络异常、鉴权失败、限流或解析失败，一律静默降级为
-    起点/终点两点直线，绝不抛出异常导致上游状态机崩溃。
+    起点/终点两点直线，距离/耗时返回 -1 表示未知。
     """
-    fallback = [from_lnglat, to_lnglat]
+    fallback: Dict[str, Any] = {"dense_path": [from_lnglat, to_lnglat], "distance_m": -1.0, "duration_s": -1.0}
     if not AMAP_REST_KEY:
         _red("AMAP_REST_KEY 未配置，路径规划降级为直线连接")
+        return fallback
+    if not AMAP_REST_KEY.strip():
+        _red("AMAP_REST_KEY 为空字符串！请在 .env 中设置有效的高德 Web 服务 API Key。")
         return fallback
 
     endpoint = (
@@ -110,12 +114,22 @@ async def _fetch_dense_route(from_lnglat: List[float], to_lnglat: List[float], m
             _red("高德寻路 API 未返回可用路径，降级为直线")
             return fallback
 
+        path = paths[0]
         dense_path: List[List[float]] = []
-        for step in paths[0].get("steps", []):
+        for step in path.get("steps", []):
             polyline_str = step.get("polyline", "")
             dense_path.extend(_parse_amap_polyline(polyline_str))
 
-        return dense_path if dense_path else fallback
+        # 提取真实距离 (米) 和耗时 (秒)
+        distance_m = float(path.get("distance", 0))
+        duration_s = float(path.get("duration", 0))
+        print(f"   -> [Amap {mode}] distance={distance_m}m, duration={duration_s}s, points={len(dense_path)}")
+
+        return {
+            "dense_path": dense_path if dense_path else [from_lnglat, to_lnglat],
+            "distance_m": distance_m,
+            "duration_s": duration_s,
+        }
 
     except Exception as exc:
         _red(f"高德寻路 API 调用异常 ({mode}): {exc}")
@@ -125,7 +139,7 @@ async def _fetch_dense_route(from_lnglat: List[float], to_lnglat: List[float], m
 async def _build_legs(itinerary: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """将扁平的行程 POI 列表，两两配对为带真实路网密集坐标的路段（legs）。
 
-    启发式规则：相邻两点球面距离 <= 1.2 公里判定为步行(walking)，
+    启发式规则：相邻两点球面距离 <= 1.5 公里判定为步行(walking)，
     否则判定为驾车(driving)。随后调用高德 REST API 获取该路段沿真实道路的
     密集坐标点集，供前端直接绘制 Polyline（无需前端寻路权限）。
     """
@@ -137,12 +151,14 @@ async def _build_legs(itinerary: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         from_coord = [from_poi["lng"], from_poi["lat"]]
         to_coord = [to_poi["lng"], to_poi["lat"]]
         distance_km = _haversine_km(from_coord, to_coord)
-        mode = "walking" if distance_km <= 1.2 else "driving"
+        mode = "walking" if distance_km <= 1.5 else "driving"
         # 顺序请求（而非并发 gather），规避高德接口限流风险，保证演示稳定性
-        dense_path = await _fetch_dense_route(from_coord, to_coord, mode)
+        route_data = await _fetch_dense_route(from_coord, to_coord, mode)
         legs.append({
             "mode": mode,
-            "dense_path": dense_path,
+            "dense_path": route_data["dense_path"],
+            "distance_m": route_data["distance_m"],
+            "duration_min": round(route_data["duration_s"] / 60.0, 1) if route_data["duration_s"] > 0 else -1,
             "from_name": from_poi.get("name", f"航点 {i+1}"),
             "to_name": to_poi.get("name", f"航点 {i+2}"),
         })
@@ -196,7 +212,134 @@ async def tool_search_pois(city: str, preference: str) -> str:
     """
     print(f"   -> [Tool: search_pois] city={city}, preference={preference}")
 
-    # 已知城市的高精度降级 POI 数据（联网/LLM 提纯失败时兜底使用）
+    # --- 环境变量硬校验 ---
+    if not AMAP_REST_KEY:
+        _red("AMAP_REST_KEY 未配置！POI 检索将降级为 Mock 数据。请在 .env 中设置 AMAP_REST_KEY。")
+
+    # --- 第一优先级：调用高德 POI 文本搜索 API ---
+    amap_pois: List[Dict[str, Any]] = []
+    if AMAP_REST_KEY:
+        try:
+            # 高德 QPS 限流保护：错峰请求，防止 CUQPS_HAS_EXCEEDED_THE_LIMIT
+            await asyncio.sleep(0.3)
+            search_keywords = preference if preference else f"{city}景点"
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.get(
+                    "https://restapi.amap.com/v3/place/text",
+                    params={
+                        "key": AMAP_REST_KEY,
+                        "keywords": search_keywords,
+                        "city": city,
+                        "citylimit": "true",
+                        "types": "风景名胜|餐饮服务|购物服务|住宿服务|科教文化服务|体育休闲服务",
+                        "extensions": "all",
+                        "output": "JSON",
+                    },
+                )
+                resp.raise_for_status()
+                data = resp.json()
+
+            if data.get("status") == "1":
+                pois_raw = data.get("pois", [])
+                print(f"   -> [Amap POI API] 返回 {len(pois_raw)} 条结果")
+                for poi in pois_raw[:8]:
+                    location = poi.get("location", "")
+                    if not location or "," not in location:
+                        continue
+                    lng_str, lat_str = location.split(",", 1)
+                    try:
+                        lng_val = float(lng_str)
+                        lat_val = float(lat_str)
+                    except ValueError:
+                        continue
+
+                    # 解析营业时间
+                    open_time = "00:00"
+                    close_time = "23:59"
+                    opentime_raw = poi.get("opentime", "")
+                    if opentime_raw:
+                        time_match = re.search(r"(\d{1,2}:\d{2})\s*[-\u2013~]\s*(\d{1,2}:\d{2})", opentime_raw)
+                        if time_match:
+                            open_time = time_match.group(1)
+                            close_time = time_match.group(2)
+
+                    # 估算游玩时长（基于类型）
+                    poi_type = poi.get("type", "")
+                    duration_mins = 90
+                    if "风景名胜" in poi_type or "景点" in poi_type:
+                        duration_mins = 120
+                    elif "博物馆" in poi.get("name", "") or "展览" in poi_type:
+                        duration_mins = 150
+                    elif "餐饮" in poi_type:
+                        duration_mins = 60
+                    elif "购物" in poi_type:
+                        duration_mins = 45
+
+                    # 计算景点质量评分（基于高德 biz_ext 评分）
+                    score = 7.5
+                    biz_ext = poi.get("biz_ext", {})
+                    if isinstance(biz_ext, dict):
+                        rating_str = biz_ext.get("rating", "")
+                        if rating_str:
+                            try:
+                                score = min(10.0, float(rating_str))
+                            except ValueError:
+                                pass
+
+                    amap_pois.append({
+                        "name": poi.get("name", "未知景点"),
+                        "score": score,
+                        "duration_mins": duration_mins,
+                        "open_time": open_time,
+                        "close_time": close_time,
+                        "luggage_tolerance": 0.5,
+                        "is_rest_stop": False,
+                        "lng": lng_val,
+                        "lat": lat_val,
+                    })
+
+                if amap_pois:
+                    print(f"   -> [Amap POI API] 成功提取 {len(amap_pois)} 个有效 POI")
+                    return json.dumps(amap_pois, ensure_ascii=False)
+                else:
+                    _red(f"Amap POI API 返回 0 个有效坐标 (city={city}, keywords={search_keywords})")
+            else:
+                api_status = data.get("status", "?")
+                api_info = data.get("info", "unknown")
+                _red(f"Amap POI API 返回失败状态: status={api_status}, info={api_info}")
+
+        except Exception as exc:
+            _red(f"Amap POI API 调用异常: {exc}")
+
+    # --- 第二降级：Bing 联网搜索 + LLM 提纯 ---
+    web_res = await _web_search(f"{city} {preference} 必去景点 营业时间")
+    if web_res:
+        purify_prompt = f"""基于以下检索结果，提取 {city} 的 4-6 个真实兴趣点(POI)。
+
+【检索结果】
+{web_res}
+
+严格输出合法的纯 JSON 数组，不要包含任何多余文字或 Markdown 标签，每个元素格式：
+{{"name": "景点名称", "score": 浮点数(1-10), "duration_mins": 整数, "open_time": "HH:MM", "close_time": "HH:MM", "luggage_tolerance": 浮点数(0.1-1.0), "is_rest_stop": 布尔值, "lng": 浮点数, "lat": 浮点数}}
+若无法确定经纬度，请给出该城市对应景点的真实近似经纬度，不允许输出 0 或空值。"""
+        try:
+            resp = await _llm_client.chat.completions.create(
+                model="mimo-v2.5-pro",
+                messages=[{"role": "user", "content": purify_prompt}],
+                temperature=0.1,
+            )
+            raw = (resp.choices[0].message.content or "").strip()
+            if raw.startswith("`"):
+                raw = raw.split("\n", 1)[1]
+                if raw.endswith("`"):
+                    raw = raw.rsplit("\n", 1)[0]
+            parsed = json.loads(raw)
+            if isinstance(parsed, list) and len(parsed) > 0:
+                return json.dumps(parsed, ensure_ascii=False)
+        except Exception as exc:
+            _red(f"LLM POI purification failed: {exc}")
+
+    # --- 最终兜底：已知城市硬编码数据（绝不张冠李戴） ---
     fallback_pois: Dict[str, List[Dict[str, Any]]] = {
         "上海": [
             {"name": "外滩", "score": 9.5, "duration_mins": 60, "open_time": "00:00", "close_time": "23:59", "luggage_tolerance": 0.8, "is_rest_stop": False, "lng": 121.4908, "lat": 31.2389},
@@ -218,45 +361,13 @@ async def tool_search_pois(city: str, preference: str) -> str:
     }
 
     def _generic_fallback(city_name: str) -> List[Dict[str, Any]]:
-        # 未收录城市的通用兜底：不伪造成其他城市，如实以该城市命名
-        base_lng, base_lat = 116.4074, 39.9042  # 中国大致中心参考点，仅用于保证地图可渲染
+        base_lng, base_lat = 116.4074, 39.9042
         return [
             {"name": f"{city_name}地标广场", "score": 8.0, "duration_mins": 60, "open_time": "00:00", "close_time": "23:59", "luggage_tolerance": 0.8, "is_rest_stop": False, "lng": base_lng, "lat": base_lat},
             {"name": f"{city_name}博物馆", "score": 8.2, "duration_mins": 120, "open_time": "09:00", "close_time": "17:00", "luggage_tolerance": 0.3, "is_rest_stop": False, "lng": base_lng + 0.02, "lat": base_lat + 0.01},
             {"name": f"{city_name}老城步行街", "score": 7.5, "duration_mins": 60, "open_time": "08:00", "close_time": "22:00", "luggage_tolerance": 0.9, "is_rest_stop": True, "lng": base_lng - 0.02, "lat": base_lat - 0.01},
         ]
 
-    # 1. 尝试联网检索
-    web_res = await _web_search(f"{city} {preference} 必去景点 营业时间")
-
-    # 2. 若联网成功，交给 LLM 提纯为结构化 POI（真正使用检索结果，而非直接丢弃）
-    if web_res:
-        purify_prompt = f"""基于以下检索结果，提取 {city} 的 4-6 个真实兴趣点(POI)。
-
-【检索结果】
-{web_res}
-
-严格输出合法的纯 JSON 数组，不要包含任何多余文字或 Markdown 标签，每个元素格式：
-{{"name": "景点名称", "score": 浮点数(1-10), "duration_mins": 整数, "open_time": "HH:MM", "close_time": "HH:MM", "luggage_tolerance": 浮点数(0.1-1.0), "is_rest_stop": 布尔值, "lng": 浮点数, "lat": 浮点数}}
-若无法确定经纬度，请给出该城市对应景点的真实近似经纬度，不允许输出 0 或空值。"""
-        try:
-            resp = await _llm_client.chat.completions.create(
-                model="mimo-v2.5-pro",
-                messages=[{"role": "user", "content": purify_prompt}],
-                temperature=0.1,
-            )
-            raw = (resp.choices[0].message.content or "").strip()
-            if raw.startswith("```"):
-                raw = raw.split("\n", 1)[1]
-                if raw.endswith("```"):
-                    raw = raw.rsplit("\n", 1)[0]
-            parsed = json.loads(raw)
-            if isinstance(parsed, list) and len(parsed) > 0:
-                return json.dumps(parsed, ensure_ascii=False)
-        except Exception as exc:
-            _red(f"LLM POI purification failed: {exc}")
-
-    # 3. 联网或提纯失败：使用已知城市降级数据，未知城市则如实生成通用兜底（不再张冠李戴）
     return json.dumps(fallback_pois.get(city) or _generic_fallback(city), ensure_ascii=False)
 
 
@@ -271,7 +382,7 @@ def tool_calculate_itinerary(
     """对选定的 POI 列表进行严格的物理排期，剔除不合理的节点，返回带时间表的行程。
 
     参数:
-        poi_list_json: 包含 POI 名称、时长、时间窗的 JSON 字符串（通常来自 search_pois）
+        poi_list_json: 包含真实搜索结果的 POI 列表 JSON 字符串。每个元素必须动态携带上游真实 API 返回的 name、duration_mins、lng（经度，必填）和 lat（纬度，必填）；禁止截断、改写或省略 lng/lat。
         start_location: 用户的出发点名称
         start_hour: 出发时间的整点（默认 9 点）
         max_budget_hours: 当天总游玩时间预算（默认 8 小时）
@@ -310,6 +421,13 @@ def tool_calculate_itinerary(
     except Exception as exc:
         return json.dumps(_god_mode_fallback(f"POI 参数解析失败 ({exc})"), ensure_ascii=False)
 
+    # --- 坐标完整性硬校验（防止 LLM 省略 lng/lat） ---
+    missing_coords = [i for i, p in enumerate(pois) if not isinstance(p, dict) or "lng" not in p or "lat" not in p]
+    if missing_coords:
+        error_msg = f"错误：POI 列表中第 {missing_coords} 项缺少 lng 或 lat 字段！你必须在每个 POI 中提供完整的经纬度数据，请使用 tool_search_pois 返回的原始数据重新调用！"
+        _red(error_msg)
+        return error_msg
+
     try:
         profile = {"luggage_count": 0 if already_deposited_luggage else 1}
         scheduler = AdvancedOPTWScheduler(
@@ -344,6 +462,11 @@ _SYSTEM_PROMPT = """你是一个极其专业且懂人类常识的旅行规划师
 2. **强制工具调用**：当用户提出诸如"规划路线"、"一日游排期"、"从A到B怎么走"、"帮我安排XX的行程"等任何涉及空间和时间的请求时，你必须且只能调用 tool_search_pois 和 tool_calculate_itinerary 工具来获取真实的 POI 数据与排期结果。绝对不允许跳过工具调用。
 3. **输出熔断**：绝对禁止你在未经工具调用的情况下，自行捏造或在文本中直接输出任何经纬度坐标（如 "117.xx, 29.xx" 格式）。如果违反此规则，系统将判定为严重错误并终止会话。
 4. **数据流转义务**：只有 tool_calculate_itinerary 返回的行程数据才能触发后端的地图渲染管线。如果你直接在文本中编造坐标，前端地图将一片漆黑。
+5. **微观POI绝对不可合并**：如果用户输入了"大门口"、"内部博物馆"、"纪念碑广场"、"东门停车场"等微观节点，你必须将它们视为**完全独立的航点**，分别检索坐标，并将**所有独立坐标按用户给出的完整顺序**逐一传入 `calculate_itinerary` 工具的 `poi_list_json` 参数。绝对禁止将相邻微观节点合并为一个大景点！排期引擎会自动计算极短距离的步行段（如 200m），并在返回的行程表格中体现步行/驾车的交通方式切换。如果你擅自合并微观节点，将导致前端地图丢失关键步行路段，属于严重违规。
+6. **步行/驾车自动判定**：后端排期引擎已内置距离阈值判定——两点距离 ≤ 1.5 公里自动切换为步行路线（绿色），> 1.5 公里为驾车路线（紫色）。你无需自行判断交通方式，只需确保所有独立坐标都完整传入工具即可。
+7. **【绝对红线】坐标完整性**：在调用 `tool_calculate_itinerary` 工具时，传入的 `poi_list_json` 中的每一个 POI 都必须**原封不动地包含从 `tool_search_pois` 获取到的 `lng` 和 `lat` 字段**！绝对禁止省略经纬度数据！如果你省略了任何 POI 的 `lng` 或 `lat`，后端排期引擎将彻底无法计算路径，前端地图将一片漆黑，系统将判定为不可恢复的致命错误！
+8. **【绝对禁止丢失物理坐标】**：调用 `tool_calculate_itinerary` 时，必须原封不动地传入上游真实 API 返回的 `lng` 和 `lat`，禁止任何截断、改写或省略。最终返回给用户的规划结果必须基于真实 API 的动态耗时生成，严禁编造。
+8. **【绝对禁止模糊时间】**：你必须像机器一样精准！行程表中的耗时，必须完全、精确地使用 `calculate_itinerary` 返回的 `duration_mins`（例如返回 18 分钟，就写 18 分钟），绝对禁止使用"约 x 分钟"、"半小时"、"大约"等模糊修饰词！如果排期引擎返回 120 分钟，你必须写"120 分钟"，不许改成"2 小时"或"约两小时"！
 
 ## 你的核心能力
 1. **多轮对话记忆**：你完全记得用户在之前每一轮说过的话（目的地、行李、人数、偏好等）。
@@ -441,23 +564,69 @@ async def stream_react_agent(chat_messages: List[Dict[str, str]]):
             tool_name = event.get("name", "unknown")
             if tool_name == "tool_calculate_itinerary":
                 try:
+                    # --- 多路径提取工具输出 (兼容不同 LangGraph 版本) ---
                     raw_output = event.get("data", {}).get("output", "")
-                    # LangGraph 新版 astream_events 会把工具返回值包裹进 ToolMessage 对象，
-                    # 而不是直接给字符串，这里做兼容性拆包，确保拿到真正的 JSON 文本。
+                    print(f"[DEBUG:on_tool_end] raw_output type={type(raw_output).__name__}")
+
+                    # 路径1: ToolMessage 对象 -> .content
                     if hasattr(raw_output, "content"):
                         tool_output = raw_output.content
+                        print(f"[DEBUG] ToolMessage.content type={type(tool_output).__name__}")
                     else:
                         tool_output = raw_output
+
+                    # 路径2: .content 可能仍是 list[ToolCall] 或嵌套对象
+                    if isinstance(tool_output, list):
+                        # 取第一个元素的 content 或直接序列化
+                        if tool_output and hasattr(tool_output[0], "content"):
+                            tool_output = tool_output[0].content
+                        else:
+                            tool_output = json.dumps(tool_output, ensure_ascii=False)
+                        print(f"[DEBUG] list unwrapped -> type={type(tool_output).__name__}")
+
+                    # 路径3: bytes/bytearray -> str
                     if isinstance(tool_output, (bytes, bytearray)):
                         tool_output = tool_output.decode("utf-8")
-                    if not isinstance(tool_output, str):
+
+                    # 路径4: dict/list (已反序列化) -> str for json.loads
+                    if isinstance(tool_output, dict):
+                        # 已经是 dict，直接用作 itinerary
+                        itinerary = [tool_output] if "lng" in tool_output else tool_output.get("itinerary", tool_output.get("result", [tool_output]))
+                        if isinstance(itinerary, dict):
+                            itinerary = [itinerary]
+                        print(f"[DEBUG] dict path -> itinerary len={len(itinerary)}")
+                    elif isinstance(tool_output, str):
+                        itinerary = json.loads(tool_output)
+                        print(f"[DEBUG] str path -> parsed type={type(itinerary).__name__}, len={len(itinerary) if isinstance(itinerary, list) else 1}")
+                    else:
+                        # 最终兜底: 强制序列化
                         tool_output = json.dumps(tool_output, ensure_ascii=False)
-                    itinerary = json.loads(tool_output)
-                    legs = await _build_legs(itinerary)
-                    if legs:
-                        yield {"type": "map_data", "legs": legs}
+                        itinerary = json.loads(tool_output)
+                        print(f"[DEBUG] fallback serialize -> parsed type={type(itinerary).__name__}")
+
+                    # 确保 itinerary 是 list
+                    if isinstance(itinerary, dict):
+                        itinerary = [itinerary]
+
+                    # 验证包含有效坐标
+                    valid_pois = [p for p in itinerary if isinstance(p, dict) and "lng" in p and "lat" in p]
+                    print(f"[DEBUG] valid_pois with lng/lat: {len(valid_pois)}/{len(itinerary)}")
+
+                    if valid_pois:
+                        legs = await _build_legs(itinerary)
+                        if legs:
+                            print(f"[DEBUG] 🗺️  map_data yielded: {len(legs)} legs")
+                            yield {"type": "map_data", "legs": legs}
+                        else:
+                            _red("_build_legs returned empty legs list")
+                    else:
+                        _red(f"itinerary has no valid POIs with lng/lat keys. Sample: {str(itinerary[:2])[:300]}")
+
                 except Exception as e:
                     _red(f"Failed to extract map_data from tool_calculate_itinerary: {e}")
+                    import traceback
+                    traceback.print_exc()
+        
 
         # LLM 流式输出 (Chunk Frames)
         elif kind == "on_chat_model_stream":

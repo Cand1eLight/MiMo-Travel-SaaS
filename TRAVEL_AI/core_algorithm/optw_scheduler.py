@@ -34,6 +34,18 @@ class AdvancedOPTWScheduler:
         # 4. 当前物理枷锁 (Luggage)
         self.luggage_count: int = user_profile.get("luggage_count", 0)
 
+    @staticmethod
+    def _haversine_minutes(coord_a: tuple, coord_b: tuple, avg_speed_kmh: float = 25.0) -> int:
+        """粗略估算两点之间的转移耗时（分钟），基于球面距离和平均出行速度。"""
+        import math
+        lon1, lat1 = math.radians(coord_a[0]), math.radians(coord_a[1])
+        lon2, lat2 = math.radians(coord_b[0]), math.radians(coord_b[1])
+        dlon = lon2 - lon1
+        dlat = lat2 - lat1
+        hav = math.sin(dlat / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2) ** 2
+        km = 2 * 6371 * math.asin(math.sqrt(hav))
+        return max(5, int(km / avg_speed_kmh * 60))  # 最低 5 分钟
+
     def _prospect_theory_utility(self, cost_money: float, cost_stamina: float) -> float:
         """Kahneman 展望理论：计算主观痛感。"""
         pain_money = -self.lambda_loss * math.pow(cost_money, 0.88)
@@ -86,6 +98,7 @@ class AdvancedOPTWScheduler:
         unvisited = candidate_pois.copy()
         itinerary: List[Dict[str, Any]] = []
         current_loc = start_location
+        current_coord: tuple = (0, 0)  # 初始坐标由第一个 POI 决定
 
         while unvisited and self.current_time < self.end_time_limit:
             best_poi: Optional[Dict[str, Any]] = None
@@ -95,8 +108,9 @@ class AdvancedOPTWScheduler:
             best_leave: Optional[datetime.datetime] = None
 
             for idx, poi in enumerate(unvisited):
-                # 1. 估算转移耗时 (后续由 TQEM 提供真实数据)
-                transit_mins = 30 if current_loc != poi["name"] else 0
+                # 1. 估算转移耗时（基于 haversine 球面距离 + 平均出行速度）
+                poi_coord = (poi.get("lng", 0), poi.get("lat", 0))
+                transit_mins = self._haversine_minutes(current_coord, poi_coord) if current_coord != poi_coord else 0
                 arrival_t = self.current_time + datetime.timedelta(minutes=transit_mins)
 
                 # 2. 营业时间硬窗判断 (Hard Constraint)
@@ -157,6 +171,7 @@ class AdvancedOPTWScheduler:
 
             self.current_time = best_leave
             current_loc = best_poi["name"]
+            current_coord = (best_poi.get("lng", 0), best_poi.get("lat", 0))
             unvisited.pop(best_idx)
 
         return itinerary

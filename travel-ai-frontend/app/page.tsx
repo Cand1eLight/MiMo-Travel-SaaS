@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from 'react-markdown';
@@ -19,6 +19,7 @@ export default function Page() {
   const [input, setInput] = useState("");
   const [messages, setMessages] = useState<any[]>([]);
   const [routeLegs, setRouteLegs] = useState<{ mode: string; dense_path: number[][] }[]>([]);
+  const routeLegsRef = useRef<{ mode: string; dense_path: number[][]; from_name?: string; to_name?: string; distance_m?: number; duration_min?: number }[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -92,11 +93,18 @@ export default function Page() {
                   return newMsgs;
                 });
               } else if (data.type === "map_data") {
-                // 截获运筹学算出的路段（legs），喂给右侧地图做真实路径规划
-                setRouteLegs(data.legs || []);
+                console.log("[SSE] map_data received:", data.legs?.length, "legs");
+                // 只在明确收到 map_data 时更新 routeLegs，且仅当 legs 非空
+                if (data.legs && data.legs.length > 0) {
+                  routeLegsRef.current = data.legs;
+                  setRouteLegs(data.legs);
+                }
               }
             } catch (err) {
-              // 忽略截断的 JSON
+              // 只忽略真正截断的 JSON，其他错误打印出来
+              if (dataStr.length > 100) {
+                console.warn("[SSE] JSON parse failed (possibly truncated):", (err as Error).message);
+              }
             }
           }
         }
