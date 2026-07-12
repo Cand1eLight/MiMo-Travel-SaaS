@@ -1,198 +1,91 @@
-﻿"use client";
+"use client";
 
 import { useEffect, useRef, useState } from "react";
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import dynamic from "next/dynamic";
+import { Moon, Send, Sun } from "lucide-react";
 
-// 强制切断 SSR，并在地图加载期间显示赛博占位符
-const MapEngine = dynamic(() => import("../components/MapEngine"), {
-  ssr: false,
-  loading: () => (
-    <div className="w-full h-full flex items-center justify-center bg-[#0a0a0c] text-cyan-500 animate-pulse font-bold tracking-widest">
-      [ SYSTEM: INITIATING GIS SATELLITE LINK... ]
-    </div>
-  ),
-});
+const MapEngine = dynamic(() => import("../components/MapEngine"), { ssr: false });
+
+type PoiInfo = { name?: string; lng?: number | string; lat?: number | string; address?: string; type?: string; website?: string; photos?: Array<{ url?: string; title?: string }>; encyclopedia?: string; summary?: string };
+type RouteLeg = { mode: string; dense_path: Array<[number, number]>; points?: Array<[number, number] | { lng?: number | string; lat?: number | string }>; from_name?: string; to_name?: string; from_poi?: PoiInfo; to_poi?: PoiInfo; distance_m?: number; duration_min?: number; cost_yuan?: number | string | null; transit_lines?: string[] };
+type ChatMessage = { role: "user" | "assistant"; content: string; statusLogs?: string[] };
 
 export default function Page() {
   const [input, setInput] = useState("");
-  const [messages, setMessages] = useState<any[]>([]);
-  const [routeLegs, setRouteLegs] = useState<{ mode: string; dense_path: number[][] }[]>([]);
-  const routeLegsRef = useRef<{ mode: string; dense_path: number[][]; from_name?: string; to_name?: string; distance_m?: number; duration_min?: number }[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [routeLegs, setRouteLegs] = useState<RouteLeg[]>([]);
+  const routeLegsRef = useRef<RouteLeg[]>([]);
+  const [theme, setTheme] = useState<"light" | "dark">("light");
   const [isLoading, setIsLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  // 自动滚动到最新消息
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  };
-  useEffect(() => {
-    scrollToBottom();
-  }, [messages]);
+  useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
 
-  // 发送请求与 SSE 流式解析
-  const handleSubmit = async (e?: React.FormEvent) => {
-    e?.preventDefault();
-    if (!input.trim() || isLoading) return;
-
-    const newUserMsg = { role: "user", content: input };
-    setMessages((prev) => [...prev, newUserMsg]);
+  const handleSubmit = async (event?: React.FormEvent) => {
+    event?.preventDefault();
+    const query = input.trim();
+    if (!query || isLoading) return;
+    const userMessage: ChatMessage = { role: "user", content: query };
+    const assistantMessage: ChatMessage = { role: "assistant", content: "", statusLogs: [] };
+    setMessages((previous) => [...previous, userMessage, assistantMessage]);
     setInput("");
     setIsLoading(true);
-
+    let assistantContent = "";
+    const updateAssistant = (content: string) => setMessages((previous) => previous.map((message, index) => index === previous.length - 1 ? { ...message, content } : message));
     try {
-      const res = await fetch("http://localhost:8000/api/v1/travel/plan", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ user_query: input, messages: [...messages, newUserMsg] }),
-      });
-
-      if (!res.body) throw new Error("No response body");
-      const reader = res.body.getReader();
+      const response = await fetch("http://localhost:8000/api/v1/travel/plan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ user_query: query, messages: [...messages, userMessage] }) });
+      if (!response.ok || !response.body) throw new Error(`Backend request failed: ${response.status}`);
+      const reader = response.body.getReader();
       const decoder = new TextDecoder("utf-8");
-
-      // 添加一个空的 AI 回复气泡，准备接收流式数据
-      setMessages((prev) => [...prev, { role: "assistant", content: "", statusLogs: [] }]);
-
-      let assistantContent = "";
       let buffer = "";
-
+      const consume = (line: string) => {
+        if (!line.startsWith("data: ")) return;
+        const payload = line.slice(6).trim();
+        if (!payload || payload === "[DONE]") return;
+        try {
+          const data = JSON.parse(payload);
+          if (data.type === "chunk") {
+            assistantContent += String(data.content || "");
+            updateAssistant(assistantContent);
+          } else if (data.type === "status") {
+            setMessages((previous) => previous.map((message, index) => index === previous.length - 1 ? { ...message, statusLogs: [...(message.statusLogs || []), String(data.content || "")] } : message));
+          } else if (data.type === "error") {
+            assistantContent += `\n\n错误：${String(data.content || "后端处理失败")}`;
+            updateAssistant(assistantContent);
+          } else if (data.type === "map_data" && Array.isArray(data.legs) && data.legs.length > 0) {
+            routeLegsRef.current = data.legs;
+            setRouteLegs(data.legs);
+          }
+        } catch (error) {
+          console.warn("[SSE] ignored malformed frame", error);
+        }
+      };
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
-
-        // 只处理已经完整接收的行（以换行符结尾），最后一段不完整的残片
-        // 留在 buffer 里等待下一次 read() 补全，防止大体积 map_data 帧被
-        // TCP 分片截断导致 JSON.parse 静默失败。
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-
-        for (const line of lines) {
-          if (line.startsWith("data: ")) {
-            const dataStr = line.slice(6).trim();
-            if (!dataStr || dataStr === "[DONE]") continue;
-
-            try {
-              const data = JSON.parse(dataStr);
-
-              if (data.type === "chunk") {
-                assistantContent += data.content;
-                setMessages((prev) => {
-                  const newMsgs = [...prev];
-                  newMsgs[newMsgs.length - 1].content = assistantContent;
-                  return newMsgs;
-                });
-              } else if (data.type === "status") {
-                setMessages((prev) => {
-                  const newMsgs = [...prev];
-                  const currentMsg = newMsgs[newMsgs.length - 1];
-                  if (!currentMsg.statusLogs) currentMsg.statusLogs = [];
-                  currentMsg.statusLogs.push(data.content);
-                  return newMsgs;
-                });
-              } else if (data.type === "map_data") {
-                console.log("[SSE] map_data received:", data.legs?.length, "legs");
-                // 只在明确收到 map_data 时更新 routeLegs，且仅当 legs 非空
-                if (data.legs && data.legs.length > 0) {
-                  routeLegsRef.current = data.legs;
-                  setRouteLegs(data.legs);
-                }
-              }
-            } catch (err) {
-              // 只忽略真正截断的 JSON，其他错误打印出来
-              if (dataStr.length > 100) {
-                console.warn("[SSE] JSON parse failed (possibly truncated):", (err as Error).message);
-              }
-            }
-          }
-        }
+        const frames = buffer.split("\n\n");
+        buffer = frames.pop() || "";
+        frames.forEach((frame) => frame.split(/\r?\n/).forEach(consume));
       }
+      if (buffer.trim()) buffer.split(/\r?\n/).forEach(consume);
     } catch (error) {
-      console.error("请求失败:", error);
+      assistantContent += `\n\n请求失败：${error instanceof Error ? error.message : "未知错误"}`;
+      updateAssistant(assistantContent);
     } finally {
       setIsLoading(false);
     }
   };
 
-  return (
-    <div className="flex w-full h-screen bg-neutral-950 overflow-hidden font-mono text-sm">
-
-      {/* 左舷 (Left Terminal): 极客终端 */}
-      <div className="w-[400px] flex-shrink-0 flex flex-col border-r border-purple-900/50 bg-[#0a0a0a] z-10 shadow-[4px_0_24px_rgba(0,0,0,0.8)] relative">
-
-        {/* 顶部标题栏 */}
-        <div className="h-12 border-b border-purple-900/50 flex items-center px-4 bg-[#050505]">
-          <span className="font-bold tracking-widest bg-gradient-to-r from-cyan-400 to-purple-500 text-transparent bg-clip-text">MIMO_ENGINE // HUD</span>
-          <span className="ml-auto text-xs text-cyan-600 animate-pulse">ONLINE</span>
-        </div>
-
-        {/* 消息滚动区 */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-6">
-          {messages.map((msg, idx) => (
-            <div key={idx} className={`flex flex-col ${msg.role === "user" ? "items-end" : "items-start"}`}>
-              {/* AI 状态帧渲染 (⚙️ 正在调用...) */}
-              {msg.role === "assistant" && msg.statusLogs && msg.statusLogs.map((log: string, i: number) => (
-                <div key={i} className="text-cyan-400 text-xs mb-2 bg-purple-900/20 px-2 py-1 rounded border border-purple-800/40">
-                  {log}
-                </div>
-              ))}
-
-              {/* 聊天气泡 (已修复 Markdown 渲染) */}
-              <div className={`max-w-[90%] p-4 rounded-md ${
-                msg.role === "user"
-                  ? "bg-neutral-800 text-cyan-100 border border-purple-900/50 shadow-md"
-                  : "bg-transparent text-neutral-300"
-              }`}>
-                {msg.role === "assistant" ? (
-                  <div className="prose prose-invert prose-sm max-w-none prose-p:leading-relaxed prose-strong:text-cyan-400 prose-ul:list-disc prose-ol:list-decimal prose-li:marker:text-purple-500">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                      {msg.content}
-                    </ReactMarkdown>
-                  </div>
-                ) : (
-                  <div className="whitespace-pre-wrap">{msg.content}</div>
-                )}
-
-                {/* 模拟打字机光标 */}
-                {msg.role === "assistant" && isLoading && idx === messages.length - 1 && (
-                  <span className="inline-block w-2 h-4 bg-gradient-to-r from-cyan-400 to-purple-500 animate-pulse ml-1 align-middle"></span>
-                )}
-              </div>
-            </div>
-          ))}
-          <div ref={messagesEndRef} />
-        </div>
-
-        {/* 底部输入框 (已修复对比度与刺眼问题) */}
-        <div className="p-4 border-t border-purple-900/50 bg-[#0a0a0c]">
-          <textarea
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onInput={(e) => {
-              e.currentTarget.style.height = 'auto';
-              e.currentTarget.style.height = `${Math.min(e.currentTarget.scrollHeight, 120)}px`;
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                handleSubmit();
-              }
-            }}
-            rows={1}
-            disabled={isLoading}
-            className="w-full bg-[#13131a] text-cyan-300 placeholder-neutral-500 focus:outline-none resize-none overflow-y-auto py-3 px-4 rounded-md border border-purple-900/50 focus:border-cyan-500/50 transition-colors shadow-inner scrollbar-thin"
-            placeholder="输入指令 (如: 我从上海出发，带了行李箱)..."
-          />
-        </div>
-      </div>
-
-      {/* 右舷 (Right GIS View): 动态地图 */}
-      <div className="flex-1 relative bg-neutral-900">
-        <MapEngine routeLegs={routeLegs} />
-      </div>
-
+  const dark = theme === "dark";
+  return <div className={`flex h-screen w-full overflow-hidden font-mono text-sm transition-colors duration-500 ${dark ? "bg-[#050714] text-slate-100" : "bg-slate-100 text-slate-900"}`}>
+    <div className={`relative z-10 flex w-full max-w-[400px] flex-shrink-0 flex-col border-r backdrop-blur-xl transition-colors duration-500 ${dark ? "border-cyan-400/20 bg-slate-950/80" : "border-indigo-200/70 bg-white/80"}`}>
+      <div className={`flex h-14 items-center border-b px-4 ${dark ? "border-cyan-400/20" : "border-indigo-200/70"}`}><span className={`font-bold tracking-widest ${dark ? "text-cyan-300" : "text-indigo-700"}`}>MIMO_ENGINE // HUD</span><span className="ml-auto text-xs opacity-60">ONLINE</span></div>
+      <div className="flex-1 space-y-6 overflow-y-auto p-4">{messages.map((message, index) => <div key={index} className={`flex flex-col ${message.role === "user" ? "items-end" : "items-start"}`}><div className={`max-w-[92%] rounded-2xl border p-4 shadow-lg backdrop-blur ${message.role === "user" ? (dark ? "border-purple-300/20 bg-gradient-to-br from-purple-500/25 to-cyan-500/10" : "border-indigo-200 bg-gradient-to-br from-indigo-50 to-purple-50") : (dark ? "border-cyan-300/10 bg-white/5" : "border-white/80 bg-white/65")}`}>{message.role === "assistant" && message.statusLogs?.map((log, logIndex) => <div key={logIndex} className="mb-2 text-xs opacity-70">{log}</div>)}{message.role === "assistant" ? <div className="prose prose-sm max-w-none dark:prose-invert"><ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown></div> : <div className="whitespace-pre-wrap">{message.content}</div>}{isLoading && index === messages.length - 1 && <span className="ml-1 inline-block h-4 w-2 animate-pulse bg-cyan-400 align-middle" />}</div></div>)}<div ref={messagesEndRef} /></div>
+      <form onSubmit={(event) => void handleSubmit(event)} className={`m-3 flex items-end gap-2 rounded-2xl border p-2 shadow-xl backdrop-blur-xl ${dark ? "border-cyan-300/20 bg-slate-900/80" : "border-indigo-200 bg-white/80"}`}><textarea value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void handleSubmit(); } }} disabled={isLoading} rows={2} className="min-w-0 flex-1 resize-none bg-transparent px-2 py-2 outline-none" placeholder="输入规划需求..." /><button type="submit" disabled={isLoading || !input.trim()} className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-400 to-purple-500 text-white shadow-lg transition hover:scale-105 disabled:cursor-not-allowed disabled:opacity-40" aria-label="发送"><Send size={17} /></button></form>
     </div>
-  );
+    <div className="relative flex-1"><MapEngine routeLegs={routeLegs} theme={theme} /><button type="button" onClick={() => setTheme((value) => value === "dark" ? "light" : "dark")} className={`absolute bottom-5 left-5 z-20 flex h-11 w-11 items-center justify-center rounded-full border shadow-xl backdrop-blur ${dark ? "border-cyan-300/30 bg-slate-950/70 text-cyan-200" : "border-indigo-300 bg-white/80 text-indigo-700"}`} aria-label="切换地图主题">{dark ? <Sun size={18} /> : <Moon size={18} />}</button></div>
+  </div>;
 }
