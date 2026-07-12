@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useEffect, useRef, useState } from "react";
 import AMapLoader from "@amap/amap-jsapi-loader";
@@ -40,14 +40,15 @@ export default function MapEngine({ routeLegs = [] }: MapEngineProps) {
   const scatterLayerRef = useRef<any>(null);
   const flowMarkerRef   = useRef<any>(null);
   const markersRef      = useRef<any[]>([]);
+
   const polylinesRef    = useRef<any[]>([]);
   const infoWindowRef   = useRef<any>(null);
   const locaTimerRef    = useRef<any>(null);
   const lastRenderKeyRef = useRef<string>("");
 
-  // ════════════════════════════════════════════════════════════════
-  //  Mount Effect: 初始化地图 + Loca（含 StrictMode 防御）
-  // ════════════════════════════════════════════════════════════════
+  // 闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳
+  //  Mount Effect: 闁告帗绻傞～鎰板礌閺嵮勫嬀闁?+ Loca闁挎稑鐗嗛幆?StrictMode 闂傚啯褰冪亸浠嬫晬?
+  // 闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳
   useEffect(() => {
     (window as any)._AMapSecurityConfig = {
       securityJsCode: process.env.NEXT_PUBLIC_AMAP_SECURITY_CODE || "",
@@ -96,15 +97,15 @@ export default function MapEngine({ routeLegs = [] }: MapEngineProps) {
     };
   }, []);
 
-  // ════════════════════════════════════════════════════════════════
-  //  Render Effect: 双引擎条件分流（指纹防抖 + 主题隔离）
-  // ════════════════════════════════════════════════════════════════
+  // 闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳
+  //  Render Effect: 闁告瑥鑻槐鈺呭箼鎼淬垺钂嬪ù鐘烘硾閸ㄥ骸霉娓氬﹦绀勯柟绋挎川濮规姊奸崣澶婎潔 + 濞戞挸顭烽。浠嬫⒕閺冨偆鐎查柨?
+  // 闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳闁崇儤鍔忛弲鏌ュ煛閹般劍娅滈柍鐑樺姀閺呮煡鍩￠幇銊︽珳
   useEffect(() => {
     const AMap = (window as any).AMap;
     const Loca = (window as any).Loca;
     if (!AMap || !mapInstance.current) return;
 
-    // ── 指纹防抖：防止高频 setMessages re-render 触发无意义的 clearMap + 重绘 ──
+    // 闁冲厜鍋撻柍鍏夊亾 闁圭娲ㄥЧ妤呮⒓閸欏顫嶉柨娑欏哺濡茶顫㈤姀銈囧蒋濡?setMessages re-render 閻熸瑱绠戣ぐ鍌炲籍閻樺啿澹堝☉鏂款槺濞?clearMap + 闂佹彃绉剁划?闁冲厜鍋撻柍鍏夊亾
     const getLegPoints = (leg: any): number[][] => (leg.points || leg.dense_path || [])
       .map((p: any) => [
         Number(p.lng !== undefined ? p.lng : p[0]),
@@ -114,25 +115,25 @@ export default function MapEngine({ routeLegs = [] }: MapEngineProps) {
     const renderKey = theme + "|" + JSON.stringify(routeLegs);
     if (renderKey === lastRenderKeyRef.current) return;
 
-    // 【1】最高优先级：切换底图主题。放在最前面，保证绝对不卡死！
+    // 闁?闁靛棙鍨跺〒鑸殿殗濡湱鍠橀柛蹇撶墢妤犲洭鏁嶅顒€鐎奸柟骞垮灩缁ㄦ娊宕堕崣銉ョ槣濡増菧閳ь剙鍊归弬渚€宕烽妸锔戒粯闁告挸绉瑰浼存晬鐏炶偐绠介悹鍥﹁兌缁鈧敻鈧稓鐟濋柛妞诲墲椤掓挳鏁?
     try {
       const styleUrl = theme === "dark" ? "amap://styles/dark" : "amap://styles/normal";
       mapInstance.current.setMapStyle(styleUrl);
     } catch (error) {
-      console.error("底图切换失败:", error);
+      console.error("閹煎瓨娲栧ù姗€宕氶崶銊ュ簥濠㈡儼绮剧憴?", error);
     }
 
-    // 【2】物理级图层清理：防止残影和管线交织
+    // 闁?闁靛棙鍨规晶鍧楁偠閸℃瑩鐛撻柛銉﹀劤閻澘銆掗崨顖涘€為柨娑欏哺濡茶顫㈤姀锛勬殭鐟滄澘宕幏鎵不閿涘嫬娈犲ù婧垮€楃划?
     if (locaTimerRef.current) { clearInterval(locaTimerRef.current); locaTimerRef.current = null; }
     if (flowMarkerRef.current) { try { flowMarkerRef.current.stopMove(); } catch (_) {} flowMarkerRef.current = null; }
     if (scatterLayerRef.current) { try { scatterLayerRef.current.destroy(); } catch (_) {} scatterLayerRef.current = null; }
     if (infoWindowRef.current) { try { infoWindowRef.current.close(); } catch (_) {} }
-    // 清除 2D Polyline
+    // 婵炴挸鎳樺▍?2D Polyline
     polylinesRef.current.forEach((polyline: any) => { try { polyline?.setMap(null); } catch (_) {} });
     polylinesRef.current = [];
     markersRef.current.forEach((marker: any) => { try { marker?.setMap(null); } catch (_) {} });
     markersRef.current = [];
-    // 清除 3D Loca 脉冲层数据（不销毁图层对象，只清空数据源）
+    // 婵炴挸鎳樺▍?3D Loca 闁兼潙顦崯璺ㄤ沪閸屾稒娈堕柟璇″櫙缁辨瑦绋夊澶嬫晿婵絼绀佸ù妯间沪閸屾凹鍤犻悹鐐╂缁辨繈宕ｉ鍛伕缂佸瞼鍎ら弳鐔煎箲椤旂晫鐖遍柨?
     if (pulseLayerRef.current) {
       try {
         pulseLayerRef.current.setSource(
@@ -141,10 +142,10 @@ export default function MapEngine({ routeLegs = [] }: MapEngineProps) {
       } catch (_) {}
     }
 
-    // 数据存在性校验
+    // 闁轰胶澧楀畵浣衡偓娑櫭﹢顏堝箑瑜庨悧搴㈩殽?
     if (!routeLegs || routeLegs.length === 0) return;
 
-    // ── 公共：提取去重航点 ──
+    // 闁冲厜鍋撻柍鍏夊亾 闁稿浚鍓欓崣锟犳晬濮橆厼绲归柛娆愮墪楠炴捇鏌屽鍫濈劵闁?闁冲厜鍋撻柍鍏夊亾
     const waypointMap = new Map<string, { coord: number[]; name: string }>();
     routeLegs.forEach((leg) => {
       if (!getLegPoints(leg) || getLegPoints(leg).length === 0) return;
@@ -155,7 +156,7 @@ export default function MapEngine({ routeLegs = [] }: MapEngineProps) {
     });
     const waypoints = Array.from(waypointMap.values());
 
-    // ── 公共：毛玻璃 InfoWindow 点击回调 ──
+    // 闁冲厜鍋撻柍鍏夊亾 闁稿浚鍓欓崣锟犳晬濮橆厾妯呴柣婊嗗吹閹?InfoWindow 闁绘劗鎳撻崵顕€宕堕悙鍓佹 闁冲厜鍋撻柍鍏夊亾
     const openIW = (wp: { coord: number[]; name: string }, idx: number) => {
       if (!infoWindowRef.current) return;
       const [lng, lat] = wp.coord;
@@ -171,7 +172,7 @@ export default function MapEngine({ routeLegs = [] }: MapEngineProps) {
       infoWindowRef.current.open(mapInstance.current, wp.coord);
     };
 
-    // 【3】统一构建安全的 GeoJSON 数据
+    // 闁?闁靛棙鍨圭划鐑樼▔閳ь剟寮搁崟顐ょ处閻庣懓顦崣蹇涙儍?GeoJSON 闁轰胶澧楀畵?
     const lineFeatures = routeLegs.map((leg: any) => {
       const points = getLegPoints(leg);
       return {
@@ -186,9 +187,9 @@ export default function MapEngine({ routeLegs = [] }: MapEngineProps) {
         }
       };
     }).filter((feature) => feature.geometry.coordinates.length >= 2);
-    // 【4】双主题渲染物理隔离
+    // 闁?闁靛棙鍨靛缁樼▔婵犳凹鏆繛鎾冲级閻撳鎮ч埡鍐╁€為梻鍛⒒椤?
     if (theme === "light") {
-      // ☀️ 明亮主题：2D 路线 (AMap.Polyline)
+      // 闁宠В鍋撻柨?闁哄嫬绨肩€垫帗绋夋繝姘兼毌闁?D 閻犱警鍨抽崵?(AMap.Polyline)
       try {
         routeLegs.forEach((leg) => {
           if (!getLegPoints(leg) || getLegPoints(leg).length < 2) return;
@@ -201,7 +202,7 @@ export default function MapEngine({ routeLegs = [] }: MapEngineProps) {
           polylinesRef.current.push(polyline);
           mapInstance.current.add(polyline);
         });
-        // 流动光标
+        // 婵炵繝绀佹慨鈺呭礂婢跺鍨?
         const flatPath: number[][] = [];
         routeLegs.forEach((leg) => { if (getLegPoints(leg)?.length) flatPath.push(...getLegPoints(leg).map((p: any) => [Number(p.lng !== undefined ? p.lng : p[0]), Number(p.lat !== undefined ? p.lat : p[1])])); });
         if (flatPath.length > 1) {
@@ -212,10 +213,10 @@ export default function MapEngine({ routeLegs = [] }: MapEngineProps) {
           });
           flowMarkerRef.current.moveAlong(flatPath, { speed: 3000, circular: true });
         }
-      } catch (error) { console.error("白天 2D 划线异常:", error); }
+      } catch (error) { console.error("闁谎嗘閵?2D 闁告帗甯為崵搴☆嚕閸屾氨鍩?", error); }
     } else {
-      // 🌙 暗黑主题：3D 脉冲飞线 (Loca.PulseLinkLayer)
-      // AMap 路径兜底：Loca/WebGL 静默失败时仍保留黑夜主题的真实路线。
+      // 妫ｅ啫顕?闁哄棙顨婄划锔界▔婵犳凹鏆柨?D 闁兼潙顦崯鎸庮槹閻愰潧娈?(Loca.PulseLinkLayer)
+      // AMap 閻犱警鍨扮欢鐐哄礂濠婂啰淇洪柨娑欑搱oca/WebGL 闂傚牊鐟╃划顖涘緞鏉堫偉袝闁哄啯婀圭划娑欑┍濠靛牊娈屽娑欏灥椤т焦绋夋繝姘兼毌闁汇劌瀚﹢锛勨偓鍦仩閻墽鐥憗銈傚亾?
       try {
         routeLegs.forEach((leg) => {
           const points = getLegPoints(leg);
@@ -223,18 +224,40 @@ export default function MapEngine({ routeLegs = [] }: MapEngineProps) {
           const polyline = new AMap.Polyline({
             path: points,
             strokeColor: leg.mode === "walking" ? "#4ade80" : "#c084fc",
-            strokeOpacity: 0.9,
-            strokeWeight: 4,
+            strokeOpacity: 1,
+            strokeWeight: 5,
             strokeStyle: "solid",
             lineJoin: "round",
             lineCap: "round",
+            isOutline: true,
+            outlineColor: "#0f172a",
+            showDir: true,
+            dirColor: "#ffffff",
           });
           polylinesRef.current.push(polyline);
           mapInstance.current.add(polyline);
         });
       } catch (error) {
-        console.error("黑夜路径兜底渲染异常:", error);
+        console.error("濮掓稒鍨甸¨浣烘崉椤栨氨绐為柛蹇旂矊缁ㄥ啿銆掗崣澶屽帬鐎殿喖鍊搁悥?", error);
       }
+      // Dark mode tracer keeps the route visibly animated if Loca is unavailable.
+      try {
+        const flatPath: number[][] = [];
+        routeLegs.forEach((leg) => flatPath.push(...getLegPoints(leg)));
+        if (flatPath.length > 1) {
+          flowMarkerRef.current = new AMap.Marker({
+            map: mapInstance.current,
+            position: flatPath[0],
+            zIndex: 250,
+            content: '<div style="width:14px;height:14px;border-radius:50%;background:#e9d5ff;border:2px solid #c084fc;box-shadow:0 0 8px #c084fc,0 0 20px #c084fc,0 0 34px rgba(192,132,252,.8);"></div>',
+            offset: new AMap.Pixel(-7, -7),
+          });
+          flowMarkerRef.current.moveAlong(flatPath, { speed: 2200, circular: true });
+        }
+      } catch (error) {
+        console.error("Dark mode tracer error:", error);
+      }
+
       try {
         if (!locaRef.current || !Loca) return;
         if (!pulseLayerRef.current) {
@@ -257,7 +280,7 @@ export default function MapEngine({ routeLegs = [] }: MapEngineProps) {
             return feature?.properties?.mode === "walking" ? "rgba(74,222,128,0.15)" : "rgba(192,132,252,0.15)";
           },
         });
-        // ScatterLayer 航点
+        // ScatterLayer 闁煎壊浜為崑?
         if (scatterLayerRef.current) { try { scatterLayerRef.current.destroy(); } catch (_) {} }
         try {
           scatterLayerRef.current = new Loca.ScatterLayer({
@@ -271,10 +294,10 @@ export default function MapEngine({ routeLegs = [] }: MapEngineProps) {
         } catch (e) { console.warn("[MapEngine] ScatterLayer fallback:", e); }
         locaRef.current.animate.start();
         locaTimerRef.current = setInterval(() => { try { locaRef.current?.animate?.start(); } catch (_) {} }, 100);
-      } catch (error) { console.error("黑夜 3D 划线异常:", error); }
+      } catch (error) { console.error("濮掓稒鍨甸¨?3D 闁告帗甯為崵搴☆嚕閸屾氨鍩?", error); }
     }
 
-    // ── 公共：添加航点标记 ──
+    // 闁冲厜鍋撻柍鍏夊亾 闁稿浚鍓欓崣锟犳晬濮橆厼娼戦柛鏃傚Ь閸╁懘鎮欑憴鍕灱閻?闁冲厜鍋撻柍鍏夊亾
     waypoints.forEach((wp, index) => {
       const marker = new AMap.Marker({
         position: wp.coord, content: '<div style="width:18px;height:18px;border-radius:50%;background:#22d3ee;border:2px solid #0f172a;box-shadow:0 0 12px rgba(34,211,238,0.9);cursor:pointer;"></div>',
@@ -285,7 +308,7 @@ export default function MapEngine({ routeLegs = [] }: MapEngineProps) {
       mapInstance.current.add(marker);
     });
 
-    // ── 指纹写入：仅在成功渲染后更新 ──
+    // 闁冲厜鍋撻柍鍏夊亾 闁圭娲ㄥЧ妤呭礃濞嗗繐寮抽柨娑欑煯缁酣宕烽妸锕€鐏囬柛鏃傚枑鐟曞棝寮婚幘铏€甸柡鍥х摠閺?闁冲厜鍋撻柍鍏夊亾
     lastRenderKeyRef.current = renderKey;
 
     const fitTimer = setTimeout(() => {
